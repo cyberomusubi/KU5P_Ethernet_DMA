@@ -2,10 +2,10 @@
 """pagewalk_cached.py -- cache-enabled x86-64 page walk over DMA.
 
 Adopted rationale (2026-12-26):
-   - This engine reads up to 1024B at a fixed 64us per command regardless of length
-     (§34.1). So reading 8B entries one by one is wasteful; the right approach is to
+   - This engine reads up to 1024B at a fixed 64us per command regardless of length.
+     So reading 8B entries one by one is wasteful; the right approach is to
      read the tables in 1024B (128-entry) chunks and cache everything.
-   - DMA reads are rounded down to 16B boundaries (§34.1). Chunks are always read
+   - DMA reads are rounded down to 16B boundaries. Chunks are always read
      1024-aligned, so rounding does not affect them.
    - Even if not present, a set Transition(bit11) means resident in RAM (standby/
      modified), so it can be read by PFN. Give up only on a true paged-out page.

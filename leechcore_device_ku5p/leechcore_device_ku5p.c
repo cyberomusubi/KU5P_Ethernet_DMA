@@ -15,8 +15,8 @@
 //     entirely inside ku5p_eth.c (1024B aligned chunks, 4 chunks / 4KB page).
 //   * UR/DECERR: hardware returns status=4 (RRESP/BRESP error) -> pMEM->f = FALSE.
 //     MemProcFS then treats those pages as not-present (hole handling).
-//   * Memory map: the ranges confirmed writable/readable by the probe work
-//     (report §23/§24/§34) are registered with LcMemMap_AddRange(), so blank
+//   * Memory map: the ranges confirmed writable/readable by the measurement work
+//     are registered with LcMemMap_AddRange(), so blank
 //     address space / UR holes are never touched (no DECERR churn, no wedge risk).
 //   * BME precheck: PCI command register 0x004 bit2 (bus master enable) must be
 //     set. If not, we refuse to open instead of silently returning garbage.

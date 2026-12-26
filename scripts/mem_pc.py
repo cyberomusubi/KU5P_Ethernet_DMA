@@ -48,14 +48,14 @@ REG_LO = 0x20C
 # 2026-12-25 correction: we used to call non-RAM "stale data", but the real cause was a read bug
 # from stale rvalid on XDMA S_AXI_B (fixed by the A_RD_PRE drain in axib_bridge).
 # Responses for unmapped/reserved areas are not consistent (all zeros, or varying), so the write ban stays.
-# 4GB+4MB..5.34GB (0x100400000-0x156400000) is a reserved block whose contents repeat every 256MB (§23).
-# 0x17FFE0000 was verified with a 16B write -> readback -> restore (§23 addendum, dbg19_pc.py).
+# 4GB+4MB..5.34GB (0x100400000-0x156400000) is a reserved block whose contents repeat every 256MB.
+# 0x17FFE0000 was verified with a 16B write -> readback -> restore (dbg19_pc.py).
 SAFE_RANGES = (
     (0x00000000, 0x000A0000),      # conventional RAM
     (0x00100000, 0x48313000),      # RAM below 4GB (ends at 0x48313000)
     (0x100000000, 0x100400000),    # 4GB .. 4GB+4MB (measured RAM, valid up to here)
     (0x17FFE0000, 0x17FFE1000),    # 4KB at 6GB-128KB (write verified)
-    (0x17F000000, 0x180000000),    # 16MB (10/10 write verified, §24)
+    (0x17F000000, 0x180000000),    # 16MB (10/10 write verified)
     (0x200000000, 0x2000000000),   # 8GB .. 128GB (measured RAM)
 )
 FORCE = False            # True disables the range check (CLI --force)
