@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+/vivado/*
+!/vivado/.gitkeep
+/.Xil/
+leechcore_device_ku5p/build/
+*.obj
+*.exp
+*.lib
+*.pcap
+*.dmp
