@@ -41,7 +41,7 @@ On success `M:\` appears with a process list under `M:\name\`, plus `M:\forensic
 | Symptom | Likely cause | Check / fix |
 |---|---|---|
 | `could not load device` / `unable to find device` | DLL in a different folder than `leechcore.dll` / wrong name | `dir C:\tools\memprocfs\leechcore_device_ku5p.dll`, check the spelling of `-device ku5p` |
-| Plugin loads but open fails | No `wpcap.dll` / Npcap GUID mismatch | `ku5p_selftest.exe 0x2C0000000` prints `open failed: ...` -> list devices with `scripts/packet_pc.py`, check `KU5P_GUID_DEV` in `ku5p_eth.c` |
+| Plugin loads but open fails | No `wpcap.dll` / Npcap GUID mismatch | `ku5p_selftest.exe 0x2C0000000` prints `open failed: ...` -> set `KU5P_NPF_DEV` (or edit `KU5P_GUID_DEV_DEFAULT` in `ku5p_eth.c`); list devices with `python scripts/packet_pc.py --list` |
 | `BME != 1` error | BME not set after a cold boot | Re-run the runbook (cold boot -> remove/scan -> BME=1). Check `0x004` bit2 |
 | Empty or very thin process list | Outside the memmap / real RAM excluded / bad window state | `python scripts/remap_pc.py --list 0x100000000,0x2C0000000,0x208FFFF000` to see status=0; `ku5p_selftest.exe --mix` for the pipeline mapping |
 | Reads timing out repeatedly | Wedge / status=1 timeout | Check whether `ku5p_selftest.exe 0x2C0000000` returns status=1. There is no RTL wedge mitigation; reload/reboot |

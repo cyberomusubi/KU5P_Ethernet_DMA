@@ -10,7 +10,7 @@ import ctypes as c
 import sys
 import time
 
-from packet_pc import GUID, api, Header
+from packet_pc import GUID, api, devname, Header
 import dma_pc as D
 
 AXI_BASE = 0x76000000
@@ -25,7 +25,7 @@ class Fast:
     def __init__(self, snaplen=2048):
         self.lib = api()
         err = c.create_string_buffer(256)
-        self.dev = self.lib.pcap_open_live(('\\Device\\NPF_' + GUID).encode(), snaplen, 0, 1, err)
+        self.dev = self.lib.pcap_open_live(devname().encode(), snaplen, 0, 1, err)
         if not self.dev:
             raise RuntimeError(err.value)
         try:

@@ -10,13 +10,23 @@ import time
 # defaults are placeholders: override with the KU5P_NPF_DEV / KU5P_IF_MAC environment
 # variables, or edit these two lines. Run this file with --list (or pcap_findalldevs)
 # to find your device name and MAC.
-GUID = os.environ.get('KU5P_NPF_GUID', '{00000000-0000-0000-0000-000000000000}')
+PLACEHOLDER_GUID = '{00000000-0000-0000-0000-000000000000}'
+GUID = os.environ.get('KU5P_NPF_GUID', PLACEHOLDER_GUID)
 PC = bytes.fromhex(os.environ.get('KU5P_IF_MAC', '020000000001'))
 BOARD = bytes.fromhex('001122334455')
 HEADER = bytes.fromhex('cafe cafe 11 0000000000 40')
 REQ = (BOARD + PC + HEADER).ljust(60, b'\0')
 RESP = PC + BOARD + HEADER + bytes(range(64))
 assert len(RESP) == 87
+
+
+def devname():
+    """Return the Npcap device name for the board NIC; fail clearly while unset."""
+    if GUID == PLACEHOLDER_GUID:
+        raise SystemExit(
+            'KU5P_NPF_GUID is not set. Run "python scripts/packet_pc.py --list", then set'
+            ' KU5P_NPF_GUID={...} and KU5P_IF_MAC=<12 hex digits> to the NIC wired to the board.')
+    return '\\Device\\NPF_' + GUID
 
 
 class Header(c.Structure):
@@ -120,7 +130,7 @@ if __name__ == '__main__':
     subprocess.run(['powershell.exe', '-NoProfile', '-Command', cmd], check=True)
     lib = api()
     err = c.create_string_buffer(256)
-    dev = lib.pcap_open_live(('\\Device\\NPF_' + GUID).encode(), 2048, 0, 1, err)
+    dev = lib.pcap_open_live(devname().encode(), 2048, 0, 1, err)
     if not dev:
         raise RuntimeError(err.value)
     try:

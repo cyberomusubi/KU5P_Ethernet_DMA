@@ -49,7 +49,7 @@ REG_LO = 0x20C
 # from stale rvalid on XDMA S_AXI_B (fixed by the A_RD_PRE drain in axib_bridge).
 # Responses for unmapped/reserved areas are not consistent (all zeros, or varying), so the write ban stays.
 # 4GB+4MB..5.34GB (0x100400000-0x156400000) is a reserved block whose contents repeat every 256MB.
-# 0x17FFE0000 was verified with a 16B write -> readback -> restore (dbg19_pc.py).
+# 0x17FFE0000 was verified with a 16B write -> readback -> restore.
 SAFE_RANGES = (
     (0x00000000, 0x000A0000),      # conventional RAM
     (0x00100000, 0x48313000),      # RAM below 4GB (ends at 0x48313000)

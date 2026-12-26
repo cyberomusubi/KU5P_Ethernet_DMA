@@ -18,7 +18,7 @@ import argparse
 import ctypes as c
 import time
 
-from packet_pc import GUID, PC, api, Header
+from packet_pc import GUID, PC, api, devname, Header
 BCAST = b'\xff' * 6
 OPS = {'read': 0x01, 'write': 0x02, 'regw': 0x03, 'regr': 0x04}
 RSPS = {0x11: 'READ', 0x12: 'WRITE', 0x13: 'REG_WRITE', 0x14: 'REG_READ'}
@@ -56,7 +56,7 @@ def xfer(op, addr, length=16, wdata=b'', wait=1.0):
     want = {0x01: 0x11, 0x02: 0x12, 0x03: 0x13, 0x04: 0x14}[op]
     lib = api()
     err = c.create_string_buffer(256)
-    dev = lib.pcap_open_live(('\\Device\\NPF_' + GUID).encode(), 2048, 0, 1, err)
+    dev = lib.pcap_open_live(devname().encode(), 2048, 0, 1, err)
     if not dev:
         raise RuntimeError(err.value)
     out = []
@@ -129,7 +129,7 @@ def main():
     frame = build(op, addr, ln, wdata)
     lib = api()
     err = c.create_string_buffer(256)
-    dev = lib.pcap_open_live(('\\Device\\NPF_' + GUID).encode(), 2048, 0, 1, err)
+    dev = lib.pcap_open_live(devname().encode(), 2048, 0, 1, err)
     if not dev:
         raise RuntimeError(err.value)
     try:
