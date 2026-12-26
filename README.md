@@ -20,6 +20,10 @@ result**: only the RTL, constraints, and Tcl needed to build the bitstream, plus
 the plugin, and the essential docs. Raw measurement logs and evidence (ILA captures, raw zips, vendor
 manuals/schematics PDFs, etc.) are intentionally not included.
 
+**Scope:** use this only on hardware you own or are explicitly authorized to test. The plugin is
+read-only (no `WriteScatter`), and the Python tools refuse addresses outside `SAFE_RANGES` unless
+`--force` is given; no driver, application or configuration change is made to the target PC.
+
 ---
 
 ## What it does
