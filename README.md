@@ -5,8 +5,8 @@ A research project that turns a Xilinx Kintex UltraScale+ KU5P board (RK-XCKU5P-
 target PC using nothing but raw Ethernet frames**.
 
 ```
-control PC ──1GbE(RGMII/PHY)──> FPGA cmd_engine ──AXI4──> axib_bridge ──S_AXI_B──> XDMA
-                                                                           └── PCIe Memory TLP ──> target PC physical RAM
+control PC --1GbE(RGMII/PHY)--> FPGA cmd_engine --AXI4--> axib_bridge --S_AXI_B--> XDMA
+                                                                           \- PCIe Memory TLP --> target PC physical RAM
 ```
 
 **No driver, application, or configuration change is made to the target PC.** With IOMMU (VT-d) off, the
@@ -101,7 +101,7 @@ The authoritative source is the per-read status (with window setup + readback ve
 | Boot | QSPI flash (MX25U51245G, 512Mb) |
 | Control PC | Windows 11 (10.0.26100), Npcap, Python 3.11+, MSYS bash or PowerShell |
 | Target PC | Windows 11 (10.0.26100), 128GiB RAM (`ullTotalPhys=0x1FD82B0000`), **IOMMU/VT-d OFF**, no changes |
-| **FPGA build** | **Vivado 2023.1.2 — pinned, use exactly this version** (see below; XDMA IP licence required) |
+| **FPGA build** | **Vivado 2023.1.2 - pinned, use exactly this version** (see below; XDMA IP licence required) |
 | Plugin build | MSVC x64 + Windows SDK 10.0.26100, `leechcore_device_ku5p\build.cmd` (`VCVARS` env var overrides the vcvars64.bat path) |
 | Runtime deps | Npcap (`C:\Windows\System32\Npcap\wpcap.dll`, loaded at runtime), MemProcFS v5.19.7 (LeechCore ABI 2.23), Dokan v2.3.1 |
 | Privileges | Normally non-admin. Elevation only for `pnputil /remove-device` / `/scan-devices` and for installing Dokan |
@@ -135,7 +135,7 @@ hard requirement when reproducing:
 | CARRY8 | 230 | 27,120 | 0.85% |
 | F7 / F8 Muxes | 2,311 / 1,084 | 108,480 / 54,240 | 2.13% / 2.00% |
 | BUFGCE | 4 | 112 | 3.57% |
-| MMCME4_ADV | 1 | — | — |
+| MMCME4_ADV | 1 | - | - |
 | Bonded IOB | 18 | 280 | 6.43% |
 
 - Timing: WNS **+0.494 ns**, WHS **+0.009 ns**, TNS 0; all user constraints met (250MHz `axi_aclk` and 125MHz domains).
@@ -151,30 +151,30 @@ The XDMA-specific parts can be replaced as follows.
 
 ### Required
 
-1. **PCIe endpoint (Bus Master capable)** — must be able to issue Memory Read / Memory Write TLPs itself
+1. **PCIe endpoint (Bus Master capable)** - must be able to issue Memory Read / Memory Write TLPs itself
    and address 64-bit physical addresses (reading RAM above 4GB; in practice 39-bit or wider address space
    is needed). Link width x1 or better, Gen2 or faster recommended (this design: Gen3 x4).
-2. **A way to translate fabric AXI4-MM into host physical addresses** — this design uses the XDMA
+2. **A way to translate fabric AXI4-MM into host physical addresses** - this design uses the XDMA
    **AXI Bridge slave (S_AXI_B)** and `AXIBAR2PCIBAR_0` (AXI BAR -> PCIe address translation, 1MB
    granularity, registers `0x208`/`0x20C`). Equivalents: Xilinx XDMA (AXI Bridge mode), Xilinx QDMA, or any
    AXI->PCIe DMA IP with a translation register. If the window is larger/smaller than 1MB, adjust
    `mem_pc.WIN` and the definitions in `ku5p_eth.h`. The plugin assumes it can reach window offsets via AXI
    address `0x76000000 + (phys & 0xFFFFF)`.
-3. **Fabric-side access to the PCIe IP configuration registers (AXI-Lite)** — `axib_bridge` uses
+3. **Fabric-side access to the PCIe IP configuration registers (AXI-Lite)** - `axib_bridge` uses
    ctrl_op=2/3 to read/write the XDMA AXI-Lite registers. If another IP cannot set its window base over
    AXI, change the register access part of `axib_bridge.v` (or make the base a bridge-internal register).
-4. **1GbE MAC/PHY (RGMII)** — must be able to send/receive arbitrary frames with EtherType `0xCAFE`.
+4. **1GbE MAC/PHY (RGMII)** - must be able to send/receive arbitrary frames with EtherType `0xCAFE`.
    This design uses verilog-ethernet `eth_mac_1g_rgmii_fifo` + RTL8211F. For a different PHY only the
    RGMII pin constraints and MDIO change. 1GbE is not strictly required: 100M works too, just slower.
-5. **The host must set Bus Master Enable (Command bit2)** — this design uses class code `0C0320` (EHCI) so
+5. **The host must set Bus Master Enable (Command bit2)** - this design uses class code `0C0320` (EHCI) so
    that Windows inbox `usbehci.sys` binds and `pci.sys` writes Command (`axi_slave_sink.v`). With another
    class, the design must make BME come up on the target OS without installing a driver, otherwise no DMA
    works at all. On Linux, `setpci -s <bdf> COMMAND=0x6` can set BME (this repo's own rule is "do not
    change the target PC").
-6. **IOMMU/VT-d OFF on the target PC** — the DMA physical address must be usable directly as a TLP
+6. **IOMMU/VT-d OFF on the target PC** - the DMA physical address must be usable directly as a TLP
    address. With IOMMU on, the device has to be pre-registered in the IOMMU tables, and this path does not
    work as-is.
-7. **A clean physical address window** — a contiguous RAM region above 4GB is best. If firmware
+7. **A clean physical address window** - a contiguous RAM region above 4GB is best. If firmware
    reservations or MMIO are mixed in, check for holes with `remap_pc.py --fine-1m` and update `g_ranges[]`
    in `leechcore_device_ku5p.c`.
 

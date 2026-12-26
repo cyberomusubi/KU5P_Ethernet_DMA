@@ -33,8 +33,8 @@ Ethernet frame (0xCAFE)
 | 1 | 1 | `0xFE` |
 | 2 | 1 | op: `0x01` READ / `0x02` WRITE / `0x03` REG_WRITE / `0x04` REG_READ |
 | 3 | 1 | flags (`0x00`) |
-| 4 | 8 | addr (64-bit big-endian) — AXI4 address; for REG ops, the AXI-Lite register offset |
-| 12 | 2 | len (16-bit big-endian) — READ/WRITE: 16..1024, multiple of 16 (0 is treated as 16) |
+| 4 | 8 | addr (64-bit big-endian) - AXI4 address; for REG ops, the AXI-Lite register offset |
+| 12 | 2 | len (16-bit big-endian) - READ/WRITE: 16..1024, multiple of 16 (0 is treated as 16) |
 | 14 | len | write data (WRITE only, raw bytes) |
 
 ### Response
