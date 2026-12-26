@@ -36,7 +36,7 @@ read-only (no `WriteScatter`), and the Python tools refuse addresses outside `SA
 | Ethernet MAC | `rtl/dma/ve_eth/`, `rtl/dma/ve_axis/` | verilog-ethernet `eth_mac_1g_rgmii_fifo` (MIT, Alex Forencich) for 1GbE RGMII; custom EtherType `0xCAFE` frames |
 | Command engine | `rtl/dma/cmd_engine_v2.v` | Turns Ethernet READ / WRITE / REGW / REGR requests into AXI4-MM transactions. 1024B max, pipeline depth 8, per-command monitor, status returned per command |
 | AXI bridge | `rtl/dma/axib_bridge.v` | Async AXI4 -> XDMA S_AXI_B bridge (125MHz <-> 250MHz), splits at 4KB boundaries. `REG_HI(0x208)`/`REG_LO(0x20C)` set `AXIBAR2PCIBAR_0` (the 1MB host-physical-address window) |
-| EHCI stub | `rtl/dma/axi_slave_sink.v` | Returns minimal EHCI registers on XDMA BAR0. With the default XDMA class code `0C0320`, the Windows inbox `usbehci.sys` starts, and `pci.sys` writes Command(MSE\|BME), which is what permits TLP issue. `USBCMD.HCRESET` self-clears |
+| EHCI stub | `rtl/dma/axi_slave_sink.v` | Returns minimal EHCI registers on XDMA BAR0. With the default XDMA class code `0C0320`, the Windows inbox `usbehci.sys` is intended to bind, after which `pci.sys` writes Command(MSE\|BME), which is what permits TLP issue (on a cold boot BME can stay 0 - see Limitations). `USBCMD.HCRESET` self-clears |
 | Boot | QSPI flash | `scripts/flash_dma.tcl` writes the bitstream for power-on self-configuration (MX25U51245G, 512Mb) |
 
 How the device enumerates: `PCI\VEN_10EE&DEV_9034` (XDMA mock), `0x000=0x903410EE`, `0x008=0x0C032000`.
@@ -171,7 +171,8 @@ The XDMA-specific parts can be replaced as follows.
    This design uses verilog-ethernet `eth_mac_1g_rgmii_fifo` + RTL8211F. For a different PHY only the
    RGMII pin constraints and MDIO change. 1GbE is not strictly required: 100M works too, just slower.
 5. **The host must set Bus Master Enable (Command bit2)** - this design uses class code `0C0320` (EHCI) so
-   that Windows inbox `usbehci.sys` binds and `pci.sys` writes Command (`axi_slave_sink.v`). With another
+   that Windows inbox `usbehci.sys` is intended to bind and `pci.sys` writes Command (`axi_slave_sink.v`;
+   on a cold boot BME may stay 0 until the device is re-enumerated - see Limitations). With another
    class, the design must make BME come up on the target OS without installing a driver, otherwise no DMA
    works at all. On Linux, `setpci -s <bdf> COMMAND=0x6` can set BME (this repo's own rule is "do not
    change the target PC").
