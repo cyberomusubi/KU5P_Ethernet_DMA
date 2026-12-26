@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""selftest_pc.py -- Ethernet 経由 DMA のデータ経路 自己試験 (write -> readback)。
+"""selftest_pc.py -- data-path self-test for DMA over Ethernet (write -> readback).
 
-RAM 確定範囲 (0x1F_0000_0000 = 124GB 付近) に一意パターンを書いて読み戻し、
-経路の分割処理 (4KB ページ跨ぎ / 1MB 窓跨ぎ / 最大長 1024B / 複数チャンク) を
-まとめて検証する。
+Writes a unique pattern into the confirmed-RAM range (around 0x1F_0000_0000 = 124GB) and reads it
+back, verifying in one go the split handling of the path (4KB page crossing / 1MB window crossing /
+max length 1024B / multiple chunks).
 
-使い方: python selftest_pc.py [--base 0x1F00000000]
-注意: 書込み先は実 RAM。OS が使っているページの可能性は残る (16B〜4KB)。
-      --write-free を付けると読出しのみの試験 (パターン一致は見ない)。
+Usage: python selftest_pc.py [--base 0x1F00000000]
+Note: the destination is real RAM; it may still be a page the OS is using (16B..4KB).
+      --write-free runs a read-only test (the pattern is not compared).
 """
 import argparse
 import time
@@ -15,13 +15,13 @@ import time
 import mem_pc as M
 
 CASES = [
-    ('T1 16B  単一beat',        0x0000000,   16),
-    ('T2 256B 単一コマンド',     0x0001000,  256),
-    ('T3 256B 4KBページ跨ぎ',    0x0002F80,  256),
-    ('T4 256B 1MB窓跨ぎ',        0x00FF800,  256),
-    ('T5 1024B 最大長',          0x0010000, 1024),
-    ('T6 2048B 複数チャンク',    0x0020000, 2048),
-    ('T7 4096B 4ページ',         0x0030000, 4096),
+    ('T1 16B  single beat',        0x0000000,   16),
+    ('T2 256B single command',     0x0001000,  256),
+    ('T3 256B 4KB page crossing',  0x0002F80,  256),
+    ('T4 256B 1MB window crossing', 0x00FF800, 256),
+    ('T5 1024B max length',        0x0010000, 1024),
+    ('T6 2048B multiple chunks',   0x0020000, 2048),
+    ('T7 4096B 4 pages',           0x0030000, 4096),
 ]
 
 

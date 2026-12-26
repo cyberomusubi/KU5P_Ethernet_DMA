@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""dmasearch_pc.py -- 高速 DMA READ スキャンクライアント (Npcap nonblock + パイプライン)。
-使い方:
+"""dmasearch_pc.py -- fast DMA READ scan client (Npcap nonblock + pipelining).
+Usage:
   python dmasearch_pc.py bench <phys> [n]
   python dmasearch_pc.py scan <lo> <hi> <utf16|ascii> <text> [depth]
-  python dmasearch_pc.py small <utf16|ascii> <text>     # SAFE_RANGES の小さい範囲だけ
+  python dmasearch_pc.py small <utf16|ascii> <text>     # only the small SAFE_RANGES window
 """
 import collections
 import ctypes as c

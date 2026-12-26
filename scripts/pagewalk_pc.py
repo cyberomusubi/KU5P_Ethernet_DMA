@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""pagewalk_pc.py -- DMA ページウォーカ (x86-64 4段, PS ビット対応) と PML4 探索。
-使い方:
+"""pagewalk_pc.py -- DMA page walker (x86-64 4-level, PS bit aware) and PML4 search.
+Usage:
   python pagewalk_pc.py walk <pml4_pa> <va>
   python pagewalk_pc.py hunt <lo> <hi> [va]
 """
@@ -15,8 +15,8 @@ KUSER_EXP = 'C:\\WINDOWS'.encode('utf-16-le')
 
 
 def xlate(f, pa, idx, n=8):
-    """8B エントリを読む。DMA エンジンはアドレスを 16B 境界に丸めるため、
-    16B アラインして読み、オフセット 0/8 で切り出す。"""
+    """Read an 8B entry. The DMA engine rounds addresses down to 16B, so read
+    16B-aligned and slice it out at offset 0/8."""
     a = pa + idx * 8
     base = a & ~0xF
     off = a & 0xF
@@ -59,7 +59,7 @@ def page_of(f, pa):
 
 
 def entry0_present(f, pa):
-    """1 回の 64B リード: PML4[0] (KUSER_SHARED_DATA を含む 512GB) が present か。"""
+    """One 64B read: is PML4[0] (the 512GB range containing KUSER_SHARED_DATA) present?"""
     st, d = f.read(pa, 16)
     if st != 0:
         return False
@@ -101,7 +101,7 @@ def hunt(f, lo, hi, va=KUSER_VA, exp=KUSER_EXP):
 
 
 def hunt_fast(f, lo, hi, depth=8):
-    """1MiB 窓ごとに 8 並列でページ先頭 16B を読み、entry0 present のみ walk 検証。"""
+    """Read the first 16B of each page, 8 in parallel per 1MiB window; only entry0 present is walk-verified."""
     import collections
     t0 = time.perf_counter()
     found = []

@@ -1,36 +1,36 @@
 #!/usr/bin/env python3
-"""mem_pc.py -- 任意の物理アドレスを Ethernet 経由で読み書きする。
+"""mem_pc.py -- read/write arbitrary physical addresses over Ethernet.
 
-経路: 制御 PC --Ethernet--> FPGA cmd_engine --AXI--> axib_bridge
-      --S_AXI_B--> XDMA --> PCIe Memory TLP --> ホスト物理メモリ
+Path: control PC --Ethernet--> FPGA cmd_engine --AXI--> axib_bridge
+      --S_AXI_B--> XDMA --> PCIe Memory TLP --> host physical memory
 
-アドレス変換 (実測 2026-12-24):
+Address translation (measured 2026-12-24):
     pcie_addr = (axi_addr - 0x76000000) + AXIBAR2PCIBAR_0
-    AXIBAR2PCIBAR_0 = { 0x208 (上位 32bit), 0x20C (下位 32bit, 1MB 粒度) }
-    AXI 窓は 1MB (0x76000000-0x760FFFFF)
+    AXIBAR2PCIBAR_0 = { 0x208 (upper 32 bits), 0x20C (lower 32 bits, 1MB granularity) }
+    the AXI window is 1MB (0x76000000-0x760FFFFF)
 
-このため 1MB 境界をまたぐアクセスは窓を張り直して分割する。
-1 コマンドの最大長は 1024B (cmd_engine MAX_LEN)、4KB 境界分割は
-axib_bridge 側でも行われるが、こちらでも 4KB をまたがないよう刻む。
+Therefore accesses crossing a 1MB boundary re-program the window and split.
+One command is at most 1024B (cmd_engine MAX_LEN); 4KB boundary splitting is also
+done in axib_bridge, but we split here too so that we never cross 4KB.
 
-前提: ホスト側でドライバが当たり Command.BME(bit2)=1 であること。
-      状態は `python postboot_pc.py` で確認できる。
+Assumption: the host driver is bound and Command.BME(bit2)=1.
+       Check that state with `python postboot_pc.py`.
 
-注意 (2026-12-24 実測で確定): **RAM でない範囲を読んでも status=0 が返る**。
-  応答は返るが、データは直前に読んだ応答の残骸 (stale) になる。
-  実測した非 RAM 範囲: 0x8000_1000 (2GB) と 0x1_0040_0000-0x1_FFFF_FFFF
-  (4GB+4MB .. 8GB)。このため書き込んで読み戻すと一致しない。
-  アドレス妥当性は status では判定できないので SAFE_RANGES で守る。
+Note (confirmed by measurement 2026-12-24): **reading a non-RAM range still returns status=0**.
+   The response comes back, but the data is stale debris from the previously read response.
+   Non-RAM ranges measured: 0x8000_1000 (2GB) and 0x1_0040_0000-0x1_FFFF_FFFF
+   (4GB+4MB .. 8GB). So write-then-readback does not match.
+   Address validity cannot be judged from status, so SAFE_RANGES guards it.
 
-注意 (2026-12-24 修正): 以前「MMIO ホールを読むと XDMA 読みチャネルが固着する」
-  と書いたが、その後 0x80001000 を読んでも固着しなかった (status=0)。
-  当時の観測 (読みが status=1 に固まる / 途中から全零) の一部は
-  dma_pc.xfer が「自分の送信フレームの echo」や「遅延応答」を
-  拾っていたことが原因だった (xfer 側で応答コード + addr 一致を必須化して修正)。
-  固着の再現条件は依然として不明。復旧手順は従来どおり
-  FPGA 再書込み or 電源再投入 + 管理者 pnputil /remove-device, /scan-devices。
+Note (corrected 2026-12-24): we used to write "reading an MMIO hole wedges the XDMA read channel",
+   but later reading 0x80001000 did not wedge it (status=0).
+   Part of the observations at the time (reads stuck at status=1 / all zeros midway) were caused by
+   dma_pc.xfer picking up "the echo of our own transmitted frame" or "late responses"
+   (fixed on the xfer side by requiring the response code + addr to match).
+   The conditions that reproduce the wedge are still unknown. Recovery is as before:
+   re-flash the FPGA, or power cycle + admin pnputil /remove-device, /scan-devices.
 
-SAFE_RANGES: 既定でここに入る範囲だけ許可する。範囲外は --force (FORCE=True)。
+SAFE_RANGES: by default only ranges inside it are allowed. Out-of-range needs --force (FORCE=True).
 """
 import argparse
 import sys
@@ -38,29 +38,29 @@ import sys
 import dma_pc as D
 
 AXI_BASE = 0x76000000
-WIN = 0x100000           # AXI 窓 / 0x20C の粒度
+WIN = 0x100000           # AXI window / granularity of 0x20C
 MAX_LEN = 1024           # cmd_engine MAX_LEN
-PAGE = 0x1000            # 4KB 境界
+PAGE = 0x1000            # 4KB boundary
 REG_HI = 0x208
 REG_LO = 0x20C
 
-# RAM 確定範囲 (このホスト = 128GB 構成, 2026-12-24 書込み/読戻しで実測確定)。
-# 2026-12-25 訂正: 以前「非 RAM は stale データ」としていたが、実体は XDMA S_AXI_B の
-# rvalid 滞留による read バグ (axib_bridge の A_RD_PRE drain で修正済み)。
-# 未マップ/予約領域の応答は一定しない (全ゼロのことも、可変のこともある) ので書込み禁止は維持。
-# 4GB+4MB..5.34GB (0x100400000-0x156400000) は 256MB 周期で内容が反復する予約ブロック (§23)。
-# 0x17FFE0000 は 16B 書込み→読戻し→復元まで確認済み (§23 追記, dbg19_pc.py)。
+# Confirmed RAM ranges (this host = 128GB config; confirmed by write/readback on 2026-12-24).
+# 2026-12-25 correction: we used to call non-RAM "stale data", but the real cause was a read bug
+# from stale rvalid on XDMA S_AXI_B (fixed by the A_RD_PRE drain in axib_bridge).
+# Responses for unmapped/reserved areas are not consistent (all zeros, or varying), so the write ban stays.
+# 4GB+4MB..5.34GB (0x100400000-0x156400000) is a reserved block whose contents repeat every 256MB (§23).
+# 0x17FFE0000 was verified with a 16B write -> readback -> restore (§23 addendum, dbg19_pc.py).
 SAFE_RANGES = (
-    (0x00000000, 0x000A0000),      # コンベンショナルRAM
-    (0x00100000, 0x48313000),      # 4GB 未満 RAM (0x48313000 で終端)
-    (0x100000000, 0x100400000),    # 4GB .. 4GB+4MB (実測 RAM、ここまで有効)
-    (0x17FFE0000, 0x17FFE1000),    # 6GB-128KB の 4KB (書込み確認済み)
-    (0x17F000000, 0x180000000),    # 16MB (10/10 書込み検証, §24)
-    (0x200000000, 0x2000000000),   # 8GB .. 128GB (実測 RAM)
+    (0x00000000, 0x000A0000),      # conventional RAM
+    (0x00100000, 0x48313000),      # RAM below 4GB (ends at 0x48313000)
+    (0x100000000, 0x100400000),    # 4GB .. 4GB+4MB (measured RAM, valid up to here)
+    (0x17FFE0000, 0x17FFE1000),    # 4KB at 6GB-128KB (write verified)
+    (0x17F000000, 0x180000000),    # 16MB (10/10 write verified, §24)
+    (0x200000000, 0x2000000000),   # 8GB .. 128GB (measured RAM)
 )
-FORCE = False            # True で範囲チェックを無効化 (CLI --force)
+FORCE = False            # True disables the range check (CLI --force)
 
-_cur = None              # 現在張ってある窓の base
+_cur = None              # base of the window currently programmed
 
 
 def in_safe_range(addr, length):
@@ -80,7 +80,7 @@ def check_safe(addr, length):
 
 
 def set_window(phys):
-    """phys を含む 1MB 窓を AXIBAR2PCIBAR_0 に設定する。"""
+    """Program the 1MB window containing phys into AXIBAR2PCIBAR_0."""
     global _cur
     base = phys & ~(WIN - 1)
     if _cur == base:
@@ -103,7 +103,7 @@ def _chunk(addr, remaining):
 
 
 def phys_read(addr, length, wait=0.5):
-    """物理 addr から length バイト読む。"""
+    """Read length bytes from physical addr."""
     check_safe(addr, length)
     out = bytearray()
     while length > 0:
@@ -124,7 +124,7 @@ def phys_read(addr, length, wait=0.5):
 
 
 def phys_write(addr, data, wait=0.5):
-    """物理 addr へ data を書く。"""
+    """Write data to physical addr."""
     data = bytes(data)
     check_safe(addr, len(data))
     i = 0

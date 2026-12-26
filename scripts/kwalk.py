@@ -8,7 +8,7 @@ KBASE_VA = 0xFFFFF801E6200000
 
 
 def fread(f, pa, n):
-    """16B アライン境界に丸められる DMA を補正して pa から n バイト読む"""
+    """Read n bytes from pa, compensating for the 16B alignment rounding of DMA reads"""
     out = bytearray()
     pos = pa
     rem = n

@@ -1,12 +1,12 @@
-# flash_dma.tcl -- DMA bitstream を QSPI フラッシュ (MX25U51245G, 512Mb) へ書き込む。
-# 目的: 電源投入時に FPGA が自動コンフィグされ、BIOS が PCIe デバイスとして列挙して
-#       Bus Master Enable を立てる (EP モードでは AXI-Lite から Command を書けないため)。
-# 注意: GUI と同じ手順で、cfgmem 作成後に PROGRAM.HW_CFGMEM_TYPE を一致させ
-#       (必要なら HW_CFGMEM_BITFILE の SPI アクセス用 bitstream を流してから) 書き込む。
-#       既に design がロードされた状態だと Labtools 27-3347 "Failure to set flash parameters"
-#       になるため、cfgmem 用 bitstream へ切り替える。
-# vivado/dma2 ディレクトリから実行する前提（build_dma.tcl と同じくリポジトリルートを相対参照）
-# 別の場所から実行したい場合は環境変数 KU5P_ROOT を設定する。
+# flash_dma.tcl -- write the DMA bitstream into QSPI flash (MX25U51245G, 512Mb).
+# Purpose: the FPGA self-configures at power-on, the BIOS enumerates it as a PCIe device and
+#          sets Bus Master Enable (in EP mode Command cannot be written from AXI-Lite).
+# Note: same steps as the GUI: after creating cfgmem, match PROGRAM.HW_CFGMEM_TYPE and
+#       program (if needed, first stream the SPI-access bitstream via HW_CFGMEM_BITFILE).
+#       If a design is already loaded you get Labtools 27-3347 "Failure to set flash parameters",
+#       so switch to the cfgmem bitstream.
+# Assumes it is run from vivado/dma2 (locates the repo root relatively, like build_dma.tcl).
+# To run from elsewhere, set the KU5P_ROOT environment variable.
 if {[info exists ::env(KU5P_ROOT)]} {
   set root $::env(KU5P_ROOT)
 } else {

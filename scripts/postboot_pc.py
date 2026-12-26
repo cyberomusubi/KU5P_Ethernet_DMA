@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""postboot_pc.py -- flash 書込み後の再起動検証。
+"""postboot_pc.py -- verification after flashing and rebooting.
 
-順序:
- 1. Ethernet 制御パス復帰待ち (regr 0x000 status=0 が返るまで最大 90 秒)
- 2. PCIe Command/Status (AXI-Lite 0x004) を読む。BME(bit2) と MSE(bit1) が
-    BIOS により立っているか確認 (期待: Command = 0x0006 または 0x0007)
- 3. AXI Bridge の AXI→PCIe アドレス変換レジスタを 0 に設定
-    (実測で有効なのは 0x208 = AXIBAR2PCIBAR_0U / 0x20C = AXIBAR2PCIBAR_0L。
-     0x20C は 1MB 粒度。0xEE0/0xEE4 はこのビルドでは書込み非保持)
- 4. DMA READ を物理 0x0 (BDA 先頭) と 0x400 (BDA) で実施し、
-    0x413 の 640KB ワードなどでホスト側の既知値と照合
- 5. 併せて ACPI/RSMB ファームウェアテーブルをホスト側で取得し、
-    物理アドレスが分かれば DMA READ で内容一致を比較
+Order:
+  1. wait for the Ethernet control path to come back (up to 90 s until regr 0x000 returns status=0)
+  2. read PCIe Command/Status (AXI-Lite 0x004). Check that BME(bit2) and MSE(bit1) are
+     set by the BIOS (expected: Command = 0x0006 or 0x0007)
+  3. program the AXI Bridge AXI->PCIe address translation registers to 0
+     (measured: 0x208 = AXIBAR2PCIBAR_0U / 0x20C = AXIBAR2PCIBAR_0L are the effective ones.
+      0x20C is 1MB granular; 0xEE0/0xEE4 do not retain writes on this build)
+  4. DMA READ physical 0x0 (start of the BDA) and 0x400 (BDA), and compare against known
+     host values such as the 640KB word at 0x413
+  5. also fetch the ACPI/RSMB firmware tables on the host side and, when the physical
+     address is known, compare the contents via DMA READ
 """
 import ctypes as c
 import sys
@@ -31,11 +31,11 @@ def alive(wait_s=90):
 
 
 def fw(provider):
-    """ファームウェアテーブルを取得する ('ACPI' / 'RSMB' / 'FIRM')。
+    """Fetch a firmware table ('ACPI' / 'RSMB' / 'FIRM').
 
-    provider シグネチャは DWORD を ASCII 4 文字として渡す
-    ('ACPI' = 0x41435049) ので big-endian で詰める。little で渡すと
-    常に 0 バイトが返る (以前のバグ)。
+    The provider signature is a DWORD passed as 4 ASCII chars
+    ('ACPI' = 0x41435049), so pack it big-endian. Passing it little-endian
+    always returns 0 bytes (an old bug).
     """
     k32 = c.windll.kernel32
     k32.GetSystemFirmwareTable.restype = c.c_uint
@@ -83,7 +83,7 @@ def main():
         print(f'  {label}: status={st} len={len(data)} data={data[:48].hex()}')
         if st == 0 and label.startswith('phys 0x400'):
             base = int.from_bytes(data[0x13:0x15], 'little') if len(data) > 0x15 else None
-            print(f'    BDA[0x413] (base memory KB) = {base} (expected 640; 0 は UEFI で BDA が使われない場合)')
+            print(f'    BDA[0x413] (base memory KB) = {base} (expected 640; 0 means UEFI does not use the BDA)')
 
     print('--- firmware tables (host side)')
     acpi = fw('ACPI')
@@ -91,8 +91,8 @@ def main():
     print(f'  ACPI {len(acpi)}B sig={acpi[:4]!r}')
     print(f'  RSMB {len(rsmb)}B head={rsmb[:8].hex()}')
     if len(rsmb) > 0x10:
-        # GetSystemFirmwareTable('RSMB') は生の SMBIOS 構築テーブルを返す
-        # (エントリポイントではない)。先頭は version[0], ver[1], length 等。
+        # GetSystemFirmwareTable('RSMB') returns the raw SMBIOS structure table
+        # (not an entry point). It starts with version[0], ver[1], length, ...
         print(f'    SMBIOS raw: ver={rsmb[0]}.{rsmb[1]} tlen={int.from_bytes(rsmb[2:4], "little")} head={rsmb[:16].hex()}')
         import re as _re
         strs = _re.findall(rb'[ -~]{6,}', rsmb)

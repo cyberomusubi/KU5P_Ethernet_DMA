@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""dma_pc.py -- KU5P DMA PoC v2 (cmd_engine_v2) 向け Ethernet コマンド送出/応答表示。
+"""dma_pc.py -- Ethernet command send / response decode for the KU5P DMA PoC v2 (cmd_engine_v2).
 
-Npcap(GUID) 経路 (packet_pc.py と同じ)。scapy sendp はこの NIC では
-ワイヤに出ないため使わない。
+Npcap(GUID) path (same as packet_pc.py). scapy sendp does not reach the wire on this NIC,
+so it is not used.
 
-frame   : dst=ff:ff:ff:ff:ff:ff  src=<このPC>  type=0xcafe
+frame   : dst=ff:ff:ff:ff:ff:ff  src=<this PC>  type=0xcafe
 payload : CA FE <op> <flags> addr[7:0] len[1:0] [data]
           op 01=READ 02=WRITE 03=REG_WRITE 04=REG_READ
-          addr はバイト列 (big-endian, MSB 先) で 8 バイト
-          len  は 16 倍数 (0 は 16 扱い), 最大 1024
-          data は WRITE/REG_WRITE のときのみ (REG_WRITE は 4 バイト little-endian)
+          addr is 8 bytes of big-endian (MSB first)
+          len is a multiple of 16 (0 is treated as 16), max 1024
+          data only for WRITE/REG_WRITE (REG_WRITE is 4 bytes little-endian)
 rsp     : CA FE <11|12|13|14> <status> addr[7:0] len[1:0] [read data]
 
-ライブラリ利用: xfer / regw / regr / memread を import 可。
+Library use: import xfer / regw / regr / memread.
 """
 import argparse
 import ctypes as c
@@ -44,14 +44,14 @@ def decode(p):
 
 
 def xfer(op, addr, length=16, wdata=b'', wait=1.0):
-    """1 コマンド送出して応答フレームのデコード結果リストを返す (ライブラリ用)。
+    """Send one command and return the list of decoded response frames (library use).
 
-    注意 (2026-12-24 判明): Npcap はこの NIC で **自分の送信フレームも捕捉する**
-    (payload が CA FE <op> で始まるため READ 応答と見分けがつかない) ほか、
-    ハンドルを閉じた間に届いた応答が次の open で遅れて出てくることがある。
-    そのため「応答コード (0x11-0x14)」「addr」「len」が要求と一致する最初の
-    フレームだけを採用する。以前は r[-1] を無条件に使っていたため、echo や
-    遅延応答を掴んでデータが化けることがあった。
+    Note (found 2026-12-24): on this NIC Npcap also captures our own transmitted frames
+    (the payload starts with CA FE <op>, so it looks like a READ response), and a response
+    that arrived while the handle was closed may appear late on the next open.
+    Therefore only the first frame whose "response code (0x11-0x14)", "addr" and "len"
+    match the request is accepted. Previously r[-1] was used unconditionally, which could
+    pick up an echo or a late response and corrupt the data.
     """
     want = {0x01: 0x11, 0x02: 0x12, 0x03: 0x13, 0x04: 0x14}[op]
     lib = api()
@@ -71,9 +71,9 @@ def xfer(op, addr, length=16, wdata=b'', wait=1.0):
                 buf = c.string_at(data, hdr.contents.caplen)
                 raw = buf[14:]
                 if len(raw) < 14 or raw[0:2] != b'\xca\xfe' or raw[2] != want:
-                    continue                      # echo / 無関係なフレーム
+                    continue                      # echo / unrelated frame
                 if int.from_bytes(raw[4:12], 'big') != addr:
-                    continue                      # 遅延して出てきた別要求の応答
+                    continue                      # late response of another request
                 d = decode(raw)
                 if d:
                     out.append(d)

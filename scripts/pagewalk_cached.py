@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
 """pagewalk_cached.py -- cache-enabled x86-64 page walk over DMA.
 
-採用根拠（2026-12-26）:
-  - 本エンジンは 1024B までのリードが長さに依らず 1 コマンド 64µs 固定
-    (§34.1)。よって 8B エントリを都度読むのは損で、テーブルは 1024B
-    (128 エントリ) 単位で読んで全部キャッシュするのが正しい。
-  - DMA リードは 16B 境界に切り下げられる (§34.1)。チャンクは常に
-    1024 整列で読むので丸めの影響を受けない。
-  - 非 present でも Transition(bit11) が立っていれば RAM 常駐 (standby/
-    modified) なので PFN で読める。真の paged-out だけ諦める。
-    ※ Transition は「葉」の合図ではない: _resolvable を広げるだけで、
-      葉/降下/ラージページの判定は従来どおり level+PS で行う
-      （上位 Transition は次段テーブルが standby の意味なので降下する）。
-  - KPTI の UserDirectoryTableBase は不要: kernel の DirectoryTableBase
-    はユーザ空間も張る（notepad CR3 で 0xB7BA0FF6C0 が引けた実測が証拠）。
-    DTB は読むときに & 0xFFF でマスクする。
+Adopted rationale (2026-12-26):
+   - This engine reads up to 1024B at a fixed 64us per command regardless of length
+     (§34.1). So reading 8B entries one by one is wasteful; the right approach is to
+     read the tables in 1024B (128-entry) chunks and cache everything.
+   - DMA reads are rounded down to 16B boundaries (§34.1). Chunks are always read
+     1024-aligned, so rounding does not affect them.
+   - Even if not present, a set Transition(bit11) means resident in RAM (standby/
+     modified), so it can be read by PFN. Give up only on a true paged-out page.
+     * Transition is not a "leaf" signal: it only widens _resolvable; the
+       leaf/descend/large-page decision is still made from level+PS
+       (a Transition at an upper level means the next table is standby, so descend).
+   - KPTI's UserDirectoryTableBase is not needed: the kernel DirectoryTableBase also maps
+     user space (evidence: notepad CR3 resolved 0xB7BA0FF6C0).
+     Mask DTB with & 0xFFF when reading it.
 
-使い方:
+Usage:
     import dmasearch_pc as S, pagewalk_cached as C
     f = S.Fast()
     pw = C.PageWalk(lambda pa, n: f.read(pa, n))
@@ -40,11 +40,11 @@ class PageWalk:
     def __init__(self, readfn):
         self.readfn = readfn     # readfn(pa, length) -> (status:int, data:bytes)
         self.tcache = {}         # table-chunk cache: base_pa -> bytes(1024)
-        self.cmds = 0            # 発行コマンド数
-        self.hits = 0            # キャッシュヒット数
+        self.cmds = 0            # commands issued
+        self.hits = 0            # cache hits
 
     def clear(self):
-        """スナップショット境界で必ず呼ぶ（ページテーブルは変わる）。"""
+        """Always call at a snapshot boundary (page tables change)."""
         self.tcache.clear()
 
     # --- low level -------------------------------------------------------
@@ -88,7 +88,7 @@ class PageWalk:
 
     # --- walk ------------------------------------------------------------
     def walk(self, dtb, va, trace=None):
-        """va -> (pa, page_size) か (None, reason)。trace に各段を積む。"""
+        """va -> (pa, page_size) or (None, reason). Appends each stage to trace."""
         dtb &= self.PFN
         idx = ((va >> 39) & 0x1FF, (va >> 30) & 0x1FF,
                (va >> 21) & 0x1FF, (va >> 12) & 0x1FF)
@@ -111,7 +111,7 @@ class PageWalk:
         return (tbl + (va & 0xFFF), 0x1000)
 
     def read_va(self, dtb, va, n):
-        """DTB 空間の va から n バイト。ページ跨ぎは再 walk（上位は cache）。"""
+        """n bytes at va in the DTB space. Crossing a page re-walks (upper levels are cached)."""
         out = bytearray()
         while n:
             pa, info = self.walk(dtb, va)
@@ -149,7 +149,7 @@ if __name__ == '__main__':
         d = pw.read_va(dtb, va, 24)
         print('DATA: %r' % d.decode('utf-16-le', 'replace'))
         print('cmds=%d hits=%d' % (pw.cmds, pw.hits))
-        # cache 効果: 同一 1GB/2MB 内の連続 VA を 64 本 walk
+        # cache effect: walk 64 consecutive VAs inside the same 1GB/2MB range
         pw.clear()
         c0 = pw.cmds
         h0 = pw.hits

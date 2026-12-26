@@ -1,6 +1,6 @@
 // ============================================================
 //  RK-XCKU5P-F V1.2 : KU5P PCIe AXI-Bridge + free Ethernet control plane
-//  TOP-LEVEL — wires the generated BD wrapper (XDMA AXI_Bridge + clk_wiz)
+//  TOP-LEVEL - wires the generated BD wrapper (XDMA AXI_Bridge + clk_wiz)
 //  with verilog-ethernet eth_mac_1g_rgmii_fifo and cmd_engine.
 //
 //  Data path:  control PC --Ethernet--> RTL8211F (RGMII, strapped 1G)
@@ -44,11 +44,11 @@ module top_kusp_pcie_dma (
   wire axi_aresetn;    // XDMA active-low reset
   wire refclk_gt;      // PCIe refclk 100MHz (IBUFDS_GTE4.O)    -> XDMA sys_clk_gt
   wire refclk_div;     // PCIe refclk/2 50MHz (ODIV2)              -> XDMA sys_clk
-  wire [5:0] cfg_ltssm_state;  // XDMA LTSSM 状態 (デバッグ用)     // PCIe refclk/2 50MHz (IBUFDS_GTE4.ODIV2) -> XDMA sys_clk
+   wire [5:0] cfg_ltssm_state;  // XDMA LTSSM state (debug)     // PCIe refclk/2 50MHz (IBUFDS_GTE4.ODIV2) -> XDMA sys_clk
 
-  // ---- M_AXI_B (XDMA -> ホスト BAR0 MMIO アクセス): ダミースレーブへ ----
-  //  Windows がドライバ (usbxhci.sys) をバインドして BAR0 を読み始めても
-  //  AXI が詰まらないよう、axi_slave_sink が常に OKAY を返す。
+   // ---- M_AXI_B (XDMA -> host BAR0 MMIO access): goes to the dummy slave ----
+   // Even when Windows binds its driver (usbxhci.sys) and starts reading BAR0,
+   // axi_slave_sink always returns OKAY so the AXI channel never stalls.
   wire [31:0]  mxb_awaddr, mxb_araddr;
   wire [7:0]   mxb_awlen, mxb_arlen;
   wire [2:0]   mxb_awsize, mxb_arsize, mxb_awprot, mxb_arprot;
@@ -65,7 +65,7 @@ module top_kusp_pcie_dma (
   wire gtx_rst  = ~clk_locked | ~btn_reset;   // 125MHz domain
   wire axi_rst  = ~axi_aresetn | ~btn_reset;  // axi_aclk domain
 
-  // AXI-Lite マスタ (XDMA 設定レジスタ) / ブリッジ操作種別
+   // AXI-Lite master (XDMA config registers) / bridge operation type
   wire [1:0]   ctrl_op;
   wire [31:0]  axil_awaddr, axil_araddr, axil_wdata, axil_rdata;
   wire [2:0]   axil_awprot, axil_arprot;
@@ -100,10 +100,10 @@ module top_kusp_pcie_dma (
     .I(sys_clk_p), .IB(sys_clk_n), .O(sys_clk_1se)
   );
 
-  // ---- PCIe refclk (GT) ------------------------------------------
-  // KU5P (Kintex UltraScale+) の GT は GTE4。旧版の IBUFDS_GTE3 は
-  // [Netlist 29-180] で black box 化されたため GTE4 に修正。
-  // .O = 100MHz (sys_clk_gt)、.ODIV2 = 50MHz (sys_clk; PG195 推奨配線)。
+   // ---- PCIe refclk (GT) ------------------------------------------
+   // The KU5P (Kintex UltraScale+) GT is GTE4. The older IBUFDS_GTE3 got black-boxed
+   // with [Netlist 29-180], so it was changed to GTE4.
+   // .O = 100MHz (sys_clk_gt), .ODIV2 = 50MHz (sys_clk; the wiring recommended by PG195).
   IBUFDS_GTE4 #(.REFCLK_HROW_CK_SEL(2'b00)) refclk_ibuf (
     .I(pcie_refclk_p), .IB(pcie_refclk_n), .O(refclk_gt), .CEB(1'b0), .ODIV2(refclk_div)
   );
@@ -139,7 +139,7 @@ module top_kusp_pcie_dma (
     .S_AXI_B_0_awid(4'b0000),
     .S_AXI_B_0_arregion(4'b0000),
     .S_AXI_B_0_awregion(4'b0000),
-    // S_AXI_LITE: Fabric 内の AXI-Lite マスタで XDMA 設定レジスタを操作
+     // S_AXI_LITE: an AXI-Lite master inside the fabric drives the XDMA config registers
     .S_AXI_LITE_0_araddr(axil_araddr),
     .S_AXI_LITE_0_arprot(axil_arprot),
     .S_AXI_LITE_0_arready(axil_arready),
@@ -175,7 +175,7 @@ module top_kusp_pcie_dma (
     .sys_rst_n_0(pcie_perst_n),
     .user_lnk_up_0(user_lnk_up),
     .cfg_ltssm_state_0(cfg_ltssm_state),
-    // M_AXI_B: XDMA マスタ -> axi_slave_sink (ホストの BAR0 MMIO を吸収)
+     // M_AXI_B: XDMA master -> axi_slave_sink (absorbs host BAR0 MMIO)
     .M_AXI_B_0_awaddr(mxb_awaddr),
     .M_AXI_B_0_awlen(mxb_awlen),
     .M_AXI_B_0_awsize(mxb_awsize),
@@ -259,7 +259,7 @@ module top_kusp_pcie_dma (
     .cfg_rx_enable(1'b1)
   );
 
-  // ---- cmd_engine (125MHz ローカルクロック; PCIe リンクに非依存) ------
+   // ---- cmd_engine (125MHz local clock; independent of the PCIe link) ------
   wire         cmd_req_tgl, cmd_ack_tgl, cmd_flush;
   wire [31:0]  bctrl_addr;
   wire [15:0]  bctrl_len;
@@ -303,7 +303,7 @@ module top_kusp_pcie_dma (
     .dbg_state(cmd_dbg_state)
   );
 
-  // ---- 125MHz <-> axi_aclk 非同期ブリッジ -> XDMA S_AXI_B ---------
+   // ---- 125MHz <-> axi_aclk async bridge -> XDMA S_AXI_B ---------
   axib_bridge #(
     .AXI_DATA_WIDTH(128),
     .AXI_ADDR_WIDTH(32)
@@ -376,7 +376,7 @@ module top_kusp_pcie_dma (
 
   assign led0 = (cmd_dbg_state != 8'd0) || (br_dbg_state != 4'd0);
 
-  // ---- M_AXI_B ダミースレーブ (ホスト BAR0 アクセスを OKAY で吸収) ----
+   // ---- M_AXI_B dummy slave (absorbs host BAR0 accesses with OKAY) ----
   axi_slave_sink #(
     .AXI_DATA_WIDTH(128),
     .AXI_ADDR_WIDTH(32),
@@ -421,13 +421,13 @@ module top_kusp_pcie_dma (
     .s_axi_rready(mxb_rready)
   );
 
-  // ---- ILA (デバッグ: PCIe リンク + ブリッジ状態) --------------------
+   // ---- ILA (debug: PCIe link + bridge state) --------------------
   wire [3:0] ar_hs = {s_axib_arvalid, s_axib_arready, s_axib_rvalid, s_axib_rready};
   wire [5:0] aw_hs = {s_axib_awvalid, s_axib_awready, s_axib_wvalid,
                       s_axib_wready, s_axib_bvalid, s_axib_bready};
   wire [1:0] tgl_hs = {cmd_req_tgl, cmd_ack_tgl};
 
-  // ---- build12: m_axi 境界の R チャネル観測 (axi_aclk で保持 → mac_clk の ILA で読む) ----
+   // ---- build12: R-channel observation at the m_axi boundary (captured in axi_aclk, read by the mac_clk ILA) ----
   wire [3:0]  r_obs = {s_axib_rvalid, s_axib_rready, s_axib_rresp};
   reg  [63:0] rdata_cap_lo;
   reg  [63:0] rdata_cap_hi;

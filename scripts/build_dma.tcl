@@ -1,18 +1,18 @@
 # ============================================================
 #  build_dma.tcl  --  KU5P PCIe DMA PoC (XDMA AXI_Bridge)
-#  再活用: Downloads/scratch の kusp_pcie_dma (2026-12-13, synth のみ実行済)
-#  変更点:
-#    1. IBUFDS_GTE3 -> IBUFDS_GTE4 (KU5P は GTE4。[Netlist 29-180] の black box 解消)
-#    2. refclk を refclk_gt(100MHz=sys_clk_gt) と refclk_div(50MHz=ODIV2=sys_clk) に分割
-#       (PG195 の UltraScale+ 推奨配線)
-#  実行: cwd = vivado/dma にて
-#        ..\..\..\Xilinx\Vivado\2023.1\bin\vivado.bat -mode batch -source ..\..\scripts\build_dma.tcl
+#  Reused from an earlier scratch kusp_pcie_dma (2026-12-13, synthesis only)
+#  Changes:
+#    1. IBUFDS_GTE3 -> IBUFDS_GTE4 (KU5P uses GTE4; fixes the [Netlist 29-180] black box)
+#    2. split refclk into refclk_gt (100MHz=sys_clk_gt) and refclk_div (50MHz=ODIV2=sys_clk)
+#       (PG195 UltraScale+ recommended wiring)
+#  Run: cwd = vivado/dma2
+#       vivado -mode batch -source ../../scripts/build_dma.tcl
 # ============================================================
 # ============================================================
 # Vivado version pin
-#   このビットストリームは Vivado 2023.1.2 でのみ検証している。XDMA IP の CONFIG 名・既定値・
-#   class code (0C0320) はリリース間で変わり得るため、他のバージョンでは reproduce できない。
-#   意図的に別バージョンで試す場合のみ KU5P_ALLOW_OTHER_VIVADO=1 を設定する。
+#   This bitstream is verified only with Vivado 2023.1.2. XDMA IP CONFIG names and defaults,
+#   and the class code (0C0320), can change between releases, so it will not reproduce elsewhere.
+#   Set KU5P_ALLOW_OTHER_VIVADO=1 only when intentionally trying a different version.
 # ============================================================
 set _kv [version -short]
 if {[string first "2023.1" $_kv] != 0} {
@@ -61,7 +61,7 @@ make_bd_intf_pins_external [get_bd_intf_pins xdma_0/pcie_mgt]
 make_bd_intf_pins_external [get_bd_intf_pins xdma_0/S_AXI_B]
 make_bd_intf_pins_external [get_bd_intf_pins xdma_0/S_AXI_LITE]
 
-# PCIe refclk : GT 100MHz (sys_clk_gt) と /2 50MHz (sys_clk) を別ポートで受ける
+# PCIe refclk : GT 100MHz (sys_clk_gt) and /2 50MHz (sys_clk) are received on separate ports
 set refgt [create_bd_port -dir I -type clk -freq_hz 100000000 refclk_gt]
 connect_bd_net [get_bd_ports refclk_gt] [get_bd_pins xdma_0/sys_clk_gt]
 set refdiv [create_bd_port -dir I -type clk -freq_hz 50000000 refclk_div]
@@ -101,7 +101,7 @@ foreach f [glob -directory [file join $root rtl dma ve_axis] *.v] {
 }
 add_files -norecurse -fileset constrs_1 [file join $root constraints dma_poc.xdc]
 
-# ---------------- ILA IP (デバッグ: PCIe リンク状態 + ブリッジ状態) ----------------
+# ---------------- ILA IP (debug: PCIe link state + bridge state) ----------------
 file mkdir [file normalize ip]
 create_ip -name ila -vendor xilinx.com -library ip -module_name dma_ila   -dir [file normalize ip]
 set_property -dict [list   CONFIG.C_NUM_OF_PROBES {12}   CONFIG.C_DATA_DEPTH {8192}   CONFIG.C_ENABLE_ILA_AXI_MON {false}   CONFIG.C_TRIGOUT_EN {false}   CONFIG.C_TRIGIN_EN {false}   CONFIG.C_MONITOR_TYPE {Native}   CONFIG.C_ADV_TRIGGER {false}   CONFIG.C_PROBE0_WIDTH {6}   CONFIG.C_PROBE1_WIDTH {1}   CONFIG.C_PROBE2_WIDTH {1}   CONFIG.C_PROBE3_WIDTH {8}   CONFIG.C_PROBE4_WIDTH {4}   CONFIG.C_PROBE5_WIDTH {4}   CONFIG.C_PROBE6_WIDTH {6}   CONFIG.C_PROBE7_WIDTH {8}   CONFIG.C_PROBE8_WIDTH {2}   CONFIG.C_PROBE9_WIDTH {2}   CONFIG.C_PROBE10_WIDTH {2}   CONFIG.C_PROBE11_WIDTH {1} ] [get_ips dma_ila]

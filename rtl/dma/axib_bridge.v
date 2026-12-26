@@ -1,35 +1,35 @@
 // ============================================================================
-// axib_bridge.v -- cmd(125MHz) <-> XDMA S_AXI_B (axi_aclk) の非同期ブリッジ
+// axib_bridge.v -- async bridge between cmd (125MHz) and XDMA S_AXI_B (axi_aclk)
 //
-// 役割:
-//   * ctrl(op/addr/len) を 2FF トグル・ハンドシェイクで axi ドメインへ渡す
-//   * WRITE データ: 125MHz 側 -> axis_async_fifo(128bit) -> axi ドメイン -> AXI W
-//   * READ  データ: AXI R -> axis_async_fifo(128bit) -> 125MHz 側
-//   * 4KB 境界を越えないようバーストを自動分割
-//   * ctrl_op=2/3 で XDMA の AXI-Lite 設定レジスタへの 32bit 書込/読出
-//     (AXIBAR2PCIBAR_0 = 0x208 (hi32) / 0x20C (lo32, 1MB 粒度): AXI BAR → PCIe アドレス変換)
-//     2026-12-25 実測確定: mem_pc.set_window の読戻し検証が 0x208/0x20C で一致。0xEE4/0xEE0 は誤記。
-//   * タイムアウトで status=1 (AXI 応答なし) を返す
+// Role:
+//   * hands ctrl(op/addr/len) to the axi domain with a 2FF toggle handshake
+//   * WRITE data: 125MHz side -> axis_async_fifo(128bit) -> axi domain -> AXI W
+//   * READ  data: AXI R -> axis_async_fifo(128bit) -> 125MHz side
+//   * auto-splits bursts so they never cross a 4KB boundary
+//   * ctrl_op=2/3 do a 32-bit write/read of the XDMA AXI-Lite config registers
+//     (AXIBAR2PCIBAR_0 = 0x208 (hi32) / 0x20C (lo32, 1MB granularity): AXI BAR -> PCIe address translation)
+//     Confirmed 2026-12-25: mem_pc.set_window readback verification matches on 0x208/0x20C. 0xEE4/0xEE0 was a typo.
+//   * returns status=1 (no AXI response) on timeout
 //
 // ctrl_op: 0=mem read, 1=mem write, 2=AXI-Lite write, 3=AXI-Lite read
-// status : 0=OK, 1=AXI timeout, 2=link/reset (ack が返らない: cmd 側で判定),
+// status : 0=OK, 1=AXI timeout, 2=link/reset (no ack: decided on the cmd side),
 //          3=bad length, 4=BRESP/RRESP error,
-//          5=protocol abort (チャネル非平衡/後始末が閉じない: build11で追加)
+//          5=protocol abort (channel imbalance / cleanup cannot close: added in build11)
 //
-// build11 (2026-12-25): 堅牢化 (読みタイムアウト後の A_RD_FLUSH、書き A_WR_FIN)
-// build12 (2026-12-25): 二つの病理の分離
-//   * rd_out/wr_out は per-command monitor。コマンド受理時に無条件 0 クリア、
-//     終端で dbg_pend にスナップショット。imbal/drain_bad/saw_r は dbg のみで status 非干渉
-//   * status 分離: R ビート 0 消費のまま timeout = status 1 (素の no-completion)
-//     残留ビートを排水したのに閉じない (fl_cnt>0 かつ tmo[16]) = status 5 (protocol abort)
-//   * A_RD_PRE は best-effort の固定カウント排水 (build10 相当) に戻す。
-//     レジスタ読み (AXI-Lite) は DMA カウンタ/フラグを一切参照しない
+// build11 (2026-12-25): hardening (A_RD_FLUSH after a read timeout, A_WR_FIN for writes)
+// build12 (2026-12-25): separation of the two pathologies
+//   * rd_out/wr_out are per-command monitors: cleared unconditionally when a command is accepted,
+//     snapshotted into dbg_pend at the end. imbal/drain_bad/saw_r are debug-only and never affect status
+//   * status separation: timeout with 0 R beats consumed = status 1 (plain no-completion);
+//     remaining beats were drained yet it still will not close (fl_cnt>0 and tmo[16]) = status 5 (protocol abort)
+//   * A_RD_PRE is back to a best-effort fixed-count drain (as in build10).
+//     Register reads (AXI-Lite) never look at the DMA counters/flags
 // ============================================================================
 module axib_bridge #(
     parameter AXI_DATA_WIDTH = 128,
     parameter AXI_ADDR_WIDTH = 32,
-    parameter FIFO_DEPTH     = 64,     // 128bit × 64 = 1KB
-    parameter TIMEOUT_BITS   = 24      // ~67ms @250MHz (RC completion timeout より長く)
+    parameter FIFO_DEPTH     = 64,     // 128bit x 64 = 1KB
+    parameter TIMEOUT_BITS   = 24      // ~67ms @250MHz (longer than the RC completion timeout)
 )(
     // ---------------- command side ----------------
     input  wire                        clk_c,
@@ -77,7 +77,7 @@ module axib_bridge #(
     input  wire [1:0]                  m_axi_bresp,
     input  wire                        m_axi_bvalid,
     output wire                        m_axi_bready,
-    // ---------------- AXI-Lite master (XDMA 設定レジスタ) ----------------
+    // ---------------- AXI-Lite master (XDMA config registers) ----------------
     output wire [31:0]                 axil_awaddr,
     output wire [2:0]                  axil_awprot,
     output wire                        axil_awvalid,
@@ -98,16 +98,16 @@ module axib_bridge #(
     input  wire                        axil_rvalid,
     output wire                        axil_rready,
     output wire [3:0]                  dbg_state,
-    output wire [7:0]                  dbg_pend,      // rd_out[7:0] (未消費 R ビート数)
+    output wire [7:0]                  dbg_pend,      // rd_out[7:0] (unconsumed R beats)
     output wire [7:0]                  dbg_flags      // {5'b0, drain_bad, abort_f, imbal}
 );
 
     // ---------------------------------------------------------------
-    // ack トグルは axi ドメインの ack_a から直接出力 (cmd 側で 2FF 同期)
+    // the ack toggle is driven directly from ack_a in the axi domain (2FF-synced on the cmd side)
     // ---------------------------------------------------------------
 
     // ---------------------------------------------------------------
-    // req の 2FF 同期 (cmd -> axi)
+    // 2FF synchronisation of req (cmd -> axi)
     // ---------------------------------------------------------------
     reg req_a1, req_a2;
     always @(posedge clk_a or posedge rst_a) begin
@@ -116,7 +116,7 @@ module axib_bridge #(
     end
 
     // ---------------------------------------------------------------
-    // データ FIFO (非対称クロック)
+    // data FIFOs (asynchronous clocks)
     // ---------------------------------------------------------------
     wire        wd_fifo_tready_a;
     wire [127:0] wd_fifo_tdata_a;
@@ -169,7 +169,7 @@ module axib_bridge #(
     assign rd_tdata = rd_fifo_tdata_c;
 
     // ---------------------------------------------------------------
-    // AXI ドメイン FSM
+    // AXI domain FSM
     // ---------------------------------------------------------------
     localparam [3:0]
         A_IDLE   = 4'd0,
@@ -182,24 +182,24 @@ module axib_bridge #(
         A_XL_B   = 4'd7,
         A_XL_R   = 4'd8,
         A_DONE   = 4'd9,
-        A_RD_PRE = 4'd10,   // AR 前に XDMA の rvalid 滞留ビートを drain
-        A_RD_FLUSH = 4'd11, // 読みタイムアウト後の残り R ビート消費
-        A_WR_FIN = 4'd12;   // 書きタイムアウト後の残り W ビート (wstrb=0) → WLAST
+        A_RD_PRE = 4'd10,   // drain stale XDMA rvalid beats before AR
+        A_RD_FLUSH = 4'd11, // consume the remaining R beats after a read timeout
+        A_WR_FIN = 4'd12;   // remaining W beats after a write timeout (wstrb=0) -> WLAST
 
     reg [5:0]  drain_cnt;
     reg        rerr;
-    reg        drain_bad;    // A_RD_PRE が上限で抜けた (monitor only)
-    reg        abort_f;      // 書きが timeout で中断された (A_WR_FIN→A_WR_B)
-    reg        imbal;        // A_DONE で rd_out/wr_out != 0 だった (monitor only)
-    reg        saw_r;        // AR 未発行状態で m_axi_rvalid を見た (sticky monitor)
-    reg [7:0]  pend_snap;    // A_DONE 時点の rd_out[7:0] スナップショット
-    reg [7:0]  fl_cnt;       // A_RD_FLUSH で排水した R ビート数
-    reg [15:0] rd_out;       // AR 発行ビート数 - R 消費ビート数 (per-command)
-    reg [15:0] wr_out;       // AW 発行ビート数 - W 送信ビート数 (per-command)
+    reg        drain_bad;    // A_RD_PRE exited on its cap (monitor only)
+    reg        abort_f;      // the write was aborted by timeout (A_WR_FIN->A_WR_B)
+    reg        imbal;        // rd_out/wr_out != 0 at A_DONE (monitor only)
+    reg        saw_r;        // m_axi_rvalid seen with no AR outstanding (sticky monitor)
+    reg [7:0]  pend_snap;    // snapshot of rd_out[7:0] at A_DONE
+    reg [7:0]  fl_cnt;       // R beats drained in A_RD_FLUSH
+    reg [15:0] rd_out;       // AR beats issued - R beats consumed (per-command)
+    reg [15:0] wr_out;       // AW beats issued - W beats sent (per-command)
 
     reg [3:0]  astate;
     reg        ack_a;              // ack toggle (axi domain)
-    assign ack_tgl = ack_a;        // cmd ドメインへ (cmd_engine_v2 で 2FF 同期)
+    assign ack_tgl = ack_a;        // to the cmd domain (2FF-synced in cmd_engine_v2)
     reg [7:0]  status_a;
     reg [AXI_ADDR_WIDTH-1:0] cur_addr;
     reg        cur_axil;
@@ -256,8 +256,8 @@ module axib_bridge #(
     assign axil_arvalid  = (astate == A_XL_R);
     assign axil_rready   = (astate == A_XL_R) && rd_fifo_tready_a;
 
-    // ---- 未完了トランザクションのカウンタ (build11; build12 で per-command monitor 化) ----
-    // コマンド受理 (A_IDLE で req トグル変化) で無条件 0 クリア → コマンド跨ぎ粘着なし
+    // ---- counters for incomplete transactions (build11; per-command monitor since build12) ----
+    // cleared unconditionally when a command is accepted (req toggle change in A_IDLE) -> no stickiness across commands
     wire ar_hs = (astate == A_RD_AR) && m_axi_arready;
     wire aw_hs = (astate == A_WR_AW) && m_axi_awready;
     wire r_beat = m_axi_rvalid && m_axi_rready;
@@ -279,7 +279,7 @@ module axib_bridge #(
         end
     end
 
-    // ---- monitor: AR 未発行状態で rvalid を見た (sticky, per-command) ----
+    // ---- monitor: rvalid seen with no AR outstanding (sticky, per-command) ----
     always @(posedge clk_a or posedge rst_a) begin
         if (rst_a) saw_r <= 1'b0;
         else if (cmd_acc) saw_r <= 1'b0;
@@ -315,9 +315,9 @@ module axib_bridge #(
                 A_IDLE: begin
                     tmo <= {(TIMEOUT_BITS+1){1'b0}};
                     if (req_a2 != ack_a) begin
-                        // ctrl_* は cmd 側で安定している (req トグル後 ack まで不変)
+                        // ctrl_* are stable on the cmd side (unchanged from the req toggle until ack)
                         cur_addr  <= ctrl_addr;
-                        remaining <= ctrl_len[15:4];          // 16B 単位
+                        remaining <= ctrl_len[15:4];          // in 16B units
                         beats_all <= ctrl_len[15:4];
                         is_write  <= ctrl_write;
                         xl_aw_done <= 1'b0;
@@ -328,9 +328,9 @@ module axib_bridge #(
                         abort_f    <= 1'b0;
                         imbal      <= 1'b0;
                         if (ctrl_op == 2'd2) begin
-                            astate    <= A_XL_W;              // AXI-Lite 書込
+                            astate    <= A_XL_W;              // AXI-Lite write
                         end else if (ctrl_op == 2'd3) begin
-                            astate    <= A_XL_R;              // AXI-Lite 読出
+                            astate    <= A_XL_R;              // AXI-Lite read
                         end else if (ctrl_len[15:4] == 12'd0) begin
                             status_a <= 8'd3;             // bad length
                             astate   <= A_DONE;
@@ -345,12 +345,12 @@ module axib_bridge #(
                 end
 
                 // -------- READ --------
-                // AR の前に XDMA S_AXI_B の rvalid 滞留ビートを drain する。
-                // (rvalid が常時 1 のとき AR 直後の rready が古い完了を拾うのを防ぐ)
+                // Before AR, drain stale rvalid beats from the XDMA S_AXI_B.
+                // (stops an rready right after AR from picking up an old completion when rvalid is stuck at 1)
                 A_RD_PRE: begin
-                    // build12: build10 相当の best-effort 固定カウント排水。
-                    // 8 連続アイドルで AR へ (無条件)。上限 tmo[TIMEOUT_BITS] で抜けても AR へ進む。
-                    // drain_bad は monitor フラグのみ (status は変えない)。
+                    // build12: best-effort fixed-count drain as in build10.
+                    // 8 consecutive idle cycles -> AR (unconditional). Exiting on the cap tmo[TIMEOUT_BITS] still goes to AR.
+                    // drain_bad is a monitor flag only (does not change status).
                     if (tmo[TIMEOUT_BITS]) begin
                         drain_bad <= 1'b1;
                         astate    <= A_RD_AR;
@@ -400,14 +400,14 @@ module axib_bridge #(
                         drain_cnt <= 6'd0;
                         fl_cnt    <= 8'd0;
                         tmo       <= {(TIMEOUT_BITS+1){1'b0}};
-                        astate    <= A_RD_FLUSH;   // 残り R ビートを捨ててチャネルを閉じる
+                        astate    <= A_RD_FLUSH;   // discard the remaining R beats and close the channel
                     end else tmo <= tmo + 1'b1;
                 end
 
-                // build11/build12: 読みタイムアウト後の後始末。rready=1 で残留ビートを消費し切る
-                // (FIFO へは流さない)。rd_out が 0 になり、かつ 16 アイドルで完了。
-                // tmo[16] で断念したとき: 1 拍でも排水していたら status=5 (protocol abort)、
-                // 1 拍も来ていなければ status=1 のまま (素の no-completion: BME=0 等)
+                // build11/build12: cleanup after a read timeout. Consume all remaining beats with rready=1
+                // (they are not pushed into the FIFO). Complete when rd_out is 0 and 16 idle cycles have passed.
+                // When giving up at tmo[16]: if at least one beat was drained -> status=5 (protocol abort);
+                // if not a single beat arrived -> stays status=1 (plain no-completion: BME=0, etc.)
                 A_RD_FLUSH: begin
                     if (tmo[16]) begin
                         status_a  <= (fl_cnt != 8'd0) ? 8'd5 : 8'd1;
@@ -447,7 +447,7 @@ module axib_bridge #(
                         tmo <= {(TIMEOUT_BITS+1){1'b0}};
                         if (beats_burst == 16'd1) astate <= A_WR_B;
                     end else if (tmo[TIMEOUT_BITS]) begin
-                        // build11: 残りの W ビートを wstrb=0 で WLAST まで流して平衡を保つ
+                        // build11: send the remaining W beats with wstrb=0 up to WLAST to keep the channel balanced
                         status_a <= 8'd1;
                         abort_f  <= 1'b1;
                         tmo      <= {(TIMEOUT_BITS+1){1'b0}};
@@ -455,9 +455,9 @@ module axib_bridge #(
                     end else tmo <= tmo + 1'b1;
                 end
 
-                // build11: W チャネル完結型 abort。AW は受諾済みなので、残りビートを
-                // wvalid=1/wstrb=0 で beats_burst 個送り切り WLAST を出す。
-                // 完了したら B 待ち (A_WR_B) へ。ここで停滞したら status=5。
+                // build11: W-channel-completing abort. AW has already been accepted, so push the remaining
+                // beats (wvalid=1/wstrb=0) for beats_burst and assert WLAST.
+                // Then wait for B (A_WR_B). Stalling there gives status=5.
                 A_WR_FIN: begin
                     if (m_axi_wvalid && m_axi_wready) begin
                         beats_burst <= beats_burst - 1'b1;
@@ -472,7 +472,7 @@ module axib_bridge #(
                 A_WR_B: begin
                     if (m_axi_bvalid) begin
                         if (abort_f) begin
-                            // 中断済み: 残りバーストへ進まず、タイムアウト状態のまま終える
+                            // already aborted: do not continue the burst, finish in the timeout state
                             status_a <= 8'd1;
                             astate   <= A_DONE;
                         end else if (remaining == 16'd0) begin
@@ -483,7 +483,7 @@ module axib_bridge #(
                             astate      <= A_WR_AW;
                         end
                     end else if (tmo[TIMEOUT_BITS]) begin
-                        // B が来ない: 中断フラグがあれば通知経路も閉じられていない
+                        // no B arrives: if the abort flag is set, the notification path is not closed either
                         status_a <= abort_f ? 8'd5 : 8'd1;
                         astate   <= A_DONE;
                     end else tmo <= tmo + 1'b1;
@@ -528,8 +528,8 @@ module axib_bridge #(
                 end
 
                 A_DONE: begin
-                    // build12: カウンタ/フラグは monitor 専用 (dbg のみ)。status_a は書き換えない。
-                    // 他の経路 (AXI-Lite レジスタ読み等) の status を DMA パスの状態で殺さない。
+                    // build12: counters/flags are monitor-only (dbg). status_a is not overwritten.
+                    // Do not let the DMA path kill the status of other paths (AXI-Lite register reads, etc.).
                     pend_snap <= rd_out[7:0];
                     if ((rd_out != 16'd0) || (wr_out != 16'd0)) imbal <= 1'b1;
                     ack_a  <= req_a2;
@@ -541,8 +541,8 @@ module axib_bridge #(
         end
     end
 
-    // status_a は ack トグルより先に確定し 2FF 遅延分のあいだ不変なので、
-    // ack を観測した時点での直接読み出しは安全 (準静的クロシング)。
+    // status_a settles before the ack toggle and stays stable for the 2FF delay, so reading it directly
+    // when ack is observed is safe (quasi-static crossing).
     assign status = status_a;
 
     assign dbg_state = astate;

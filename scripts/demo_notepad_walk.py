@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""demo_notepad_walk.py -- 純 DMA ページテーブル walk デモ
+"""demo_notepad_walk.py -- pure-DMA page-table walk demo
 low stub (0x1000) -> kernel DTB -> PDB symbols -> EPROCESS list -> Notepad DTB
 -> walk 0xB7BA0FF6C0 -> read page -> needle "Can read this from KU5P"
 
-5 リード (4 walk + 1 data)、実測 ~1ms。
+5 reads (4 walk + 1 data), measured ~1ms.
 """
 import struct
 import sys

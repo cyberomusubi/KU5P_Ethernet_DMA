@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""remap_pc.py -- 4GB 超の物理メモリを「窓設定(readback検証)込み・per-read status」で再マップ。
+"""remap_pc.py -- remap physical memory above 4GB with window setup (readback verified) and per-read status.
 
-Fast プローバ (dmasearch_pc.Fast: 1 ハンドル使い回し) を使う。旧版は dma_pc.xfer が
-コマンド毎に pcap_open_live/close していたため 1 点 ~10ms (129k 点で 20 分超) と遅かった。
+Uses the Fast prober (dmasearch_pc.Fast: reuses a single handle). The old version opened/closed
+pcap for every command (dma_pc.xfer), which was ~10ms per point (over 20 min for 129k points).
 
-使い方:
+Usage:
   python remap_pc.py --list 0x160000000,0x15AC00000
-  python remap_pc.py                # 4GB..total 64MB 刻み + 境界 1MB 細部 + 0x160000000 周辺 4KB
-  python remap_pc.py --fine-1m      # 4GB..0x2090000000 を 1MB 刻みで穴探し
+  python remap_pc.py                # 4GB..total at 64MB steps + 1MB fine detail at the boundary + 4KB around 0x160000000
+  python remap_pc.py --fine-1m      # hole search 4GB..0x2090000000 at 1MB steps
 """
 import ctypes
 import os
@@ -38,7 +38,7 @@ def total_phys():
 
 
 class Prober:
-    """1 ハンドルで窓書込み→readback 検証→read。"""
+    """Window write -> readback verify -> read, on a single handle."""
     def __init__(self):
         self.f = S.Fast()
         self.nwin = 0
@@ -134,7 +134,7 @@ def main():
                 continue
             st, data = P.probe(x)
             print('  %#012x status=%s %s' % (x, st, data.hex()[:32]))
-    print('--- 0x160000000 周辺 4KB 刻み ---')
+    print('--- 4KB steps around 0x160000000 ---')
     for k in range(-2, 3):
         x = 0x160000000 + k * 0x1000
         st, data = P.probe(x)

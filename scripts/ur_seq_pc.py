@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""ur_seq_pc.py -- 任意アドレス列を順に 16B read し status を記録 (wedge 再現の探索用)
-使い方: python ur_seq_pc.py <addr> [<addr> ...] [--len N]
+"""ur_seq_pc.py -- 16B-read a list of addresses in order and record the status (hunting for a wedge)
+Usage: python ur_seq_pc.py <addr> [<addr> ...] [--len N]
 """
 import os
 import sys

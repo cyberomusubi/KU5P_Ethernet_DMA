@@ -1,9 +1,9 @@
 # ============================================================
 #  RK-XCKU5P-F V1.2  : PCIe DMA PoC (XDMA AXI_Bridge + verilog-ethernet)
 #  Part: xcku5p-ffvb676-2-i
-#  Source: tommythorn/rk-xcku5p-f-v1.2 (doc/管脚定义.xls, designs/pcie_test,
-#          designs/12_UDP_TEST) — 旧 Downloads/scratch/top_kusp_pcie_dma.xdc を
-#          移植し、GT refclk の IOSTANDARD 指定を削除（MGTREFCLK は固定）。
+#  Source: tommythorn/rk-xcku5p-f-v1.2 (pin definition spreadsheet, designs/pcie_test,
+#          designs/12_UDP_TEST). Ported from an older scratch constraint file; the GT refclk
+#          IOSTANDARD line was dropped (MGTREFCLK is fixed).
 # ============================================================
 
 # ---------- CONFIG / BITSTREAM ----------

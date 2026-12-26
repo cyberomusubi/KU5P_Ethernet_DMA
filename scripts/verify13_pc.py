@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""verify13_pc.py -- build13 (EHCI HCRESET) の判定用スナップショット。
+"""verify13_pc.py -- snapshot for judging build13 (EHCI HCRESET).
 
-出力:
-  - PnP 状態 (VEN_10EE:DEV_9034 の Status/Problem/Code)
+Output:
+  - PnP state (Status/Problem/Code of VEN_10EE:DEV_9034)
   - AXI-Lite 0x000 / 0x004 (BME bit2, MSE bit1) / 0x008
-  - BME が立っているか
+  - whether BME is set
 
-使い方: python verify13_pc.py   (デバイスが生きている時のみ 0x004 が読める)
+Usage: python verify13_pc.py   (0x004 is readable only while the device is alive)
 """
 import subprocess
 import sys
@@ -33,7 +33,7 @@ def pnp():
 
 
 def pnp_absent():
-    """リンク断の切り分け用: 非 Present も含めた同一 InstanceId のノード有無。"""
+    """Link-down isolation: whether a node with the same InstanceId exists, including non-present ones."""
     ps = (
         "$a=@(Get-PnpDevice -ErrorAction SilentlyContinue | "
         "Where-Object {$_.InstanceId -like '*VEN_10EE*'});"

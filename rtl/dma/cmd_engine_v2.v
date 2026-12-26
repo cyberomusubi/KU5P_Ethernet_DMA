@@ -1,15 +1,15 @@
 // ============================================================================
-// cmd_engine_v2.v -- Ethernet コマンド <-> DMA ブリッジ制御 (125MHz ローカル clk)
+// cmd_engine_v2.v -- Ethernet command <-> DMA bridge control (125MHz local clk)
 //
-// フレーム (EtherType 0xCAFE, ペイロードは 14B ヘッダの後ろ):
+// Frame (EtherType 0xCAFE, payload follows the 14B header):
 //   req : CA FE <op> <flags> addr[63:0] len[15:0] [data]
 //         op 01=READ 02=WRITE 03=REG_WRITE(XDMA AXI-Lite) 04=REG_READ
 //   rsp : CA FE <11=READ 12=WRITE 13=REG_WRITE 14=REG_READ> <status>
 //         addr[63:0] len[15:0] [read data]
 //
-//   len   : 0 は 16 扱い / 16 の倍数に丸めて転送 / 上限 MAX_LEN(1024)
-//   addr  : 16 バイト整列を要求 (下位 4bit は無視)
-//   送信元 MAC はリクエストから取得して応答の宛先に使う
+//   len   : 0 is treated as 16 / transfer rounded to a multiple of 16 / capped at MAX_LEN(1024)
+//   addr  : 16-byte alignment required (low 4 bits ignored)
+//   the request source MAC is captured and used as the response destination
 // ============================================================================
 module cmd_engine_v2 #(
     parameter ETH_DATA_WIDTH    = 8,
@@ -73,21 +73,21 @@ module cmd_engine_v2 #(
     reg [47:0] req_src;
 
     reg [63:0] r_addr64;
-    reg [15:0] r_len;          // 転送バイト数 (16 の倍数)
+    reg [15:0] r_len;          // transfer byte count (multiple of 16)
     reg [6:0]  r_nbeats;
     reg        r_write;
     reg [1:0]  r_op;           // 0=mem read, 1=mem write, 2=axil write, 3=axil read
     reg [7:0]  r_status;
-    reg [15:0] r_datalen;      // 応答に載せるデータ長
+    reg [15:0] r_datalen;      // data length carried in the response
 
     // ---------------- RX ----------------
     assign rx_tready = (state == S_RX);
 
-    // ---------------- バッファ読み出し ----------------
+    // ---------------- buffer readout ----------------
     reg  [10:0] raddr;
     wire [7:0]  rdbyte = rxbuf[raddr[10:0]];
 
-    // DEC 用のフィールド
+    // fields for DEC
     wire [7:0]  op_w   = fbuf[2];
     wire [63:0] adr_w  = {fbuf[4],fbuf[5],fbuf[6],fbuf[7],fbuf[8],fbuf[9],fbuf[10],fbuf[11]};
     wire [15:0] len_w  = {fbuf[12], fbuf[13]};
@@ -95,7 +95,7 @@ module cmd_engine_v2 #(
                          (len_w > MAX_LEN)  ? MAX_LEN[15:0] : {len_w[15:4], 4'b0000} + ((len_w[3:0] != 4'd0) ? 16'd16 : 16'd0);
     wire [15:0] nb_w   = (len_cl + 16'd15) >> 4;
 
-    // ---------------- 書き込みバッファ組立 ----------------
+    // ---------------- write buffer assembly ----------------
     reg [127:0] wd_hold;
     reg [15:0]  wbeat;
     reg [3:0]   wbc;
@@ -103,7 +103,7 @@ module cmd_engine_v2 #(
     assign wd_tdata  = wd_hold;
     assign wd_tvalid = (state == S_WPUSH);
 
-    // ---------------- 読み出しデータ送出 ----------------
+    // ---------------- read data output ----------------
     reg [127:0] tx_hold;
     reg         have_beat;
     reg [15:0]  tbeat;
@@ -114,7 +114,7 @@ module cmd_engine_v2 #(
 
     // ---------------- TX ----------------
     reg [5:0]  hidx;
-    reg [10:0] txn;            // 送出済みバイト数
+    reg [10:0] txn;            // bytes sent so far
     reg [7:0]  rsp_type;
 
     wire [10:0] total_len = 11'd14 + 11'd14 + r_datalen[10:0];
@@ -166,25 +166,25 @@ module cmd_engine_v2 #(
     assign tx_tdata  = tx_byte;
     assign tx_tlast  = tx_tvalid && (txn == last_idx);
 
-    // ---------------- ブリッジ制御 ----------------
-    // REG 系 (r_op[1]=1) は 4B 単位アドレスが必要なのでマスクしない
+    // ---------------- bridge control ----------------
+    // REG ops (r_op[1]=1) need 4B-granular addresses, so they are not masked
     assign ctrl_addr  = r_op[1] ? r_addr64[AXI_ADDR_WIDTH-1:0]
                                 : (r_addr64[AXI_ADDR_WIDTH-1:0] & ~32'hF);
     assign ctrl_len   = r_len;
     assign ctrl_write = r_write;
     assign ctrl_op    = r_op;
 
-    // ---------------- タイムアウト (ack 待ち) ----------------
+    // ---------------- timeout (waiting for ack) ----------------
     reg [CMD_TIMEOUT_BITS:0] ctmo;
     reg [3:0] fcnt;
-    reg [11:0] dnbeats;        // build11: S_DRAIN で捨てたビート数 (上限で打ち切り)
+    reg [11:0] dnbeats;        // build11: beats discarded in S_DRAIN (capped)
     reg ack_s1, ack_s2;
     always @(posedge clk or posedge rst) begin
         if (rst) begin ack_s1 <= 1'b0; ack_s2 <= 1'b0; end
         else     begin ack_s1 <= ack_tgl; ack_s2 <= ack_s1; end
     end
 
-    // ---------------- メイン FSM ----------------
+    // ---------------- main FSM ----------------
     always @(posedge clk or posedge rst) begin
         if (rst) begin
             state      <= S_IDLE;
@@ -271,7 +271,7 @@ module cmd_engine_v2 #(
 
                 // ------------------------------------------------
                 S_WPREP: begin
-                    // +1: 次のサイクルで読む先頭バイト (wbc はこのクロックで読み終えたバイト番号)
+                    // +1: first byte to read next cycle (wbc is the byte index finished on this clock)
                     raddr[10:0]        <= 11'd14 + {wbeat[5:0], 4'b0000} + {7'd0, wbc} + 11'd1;
                     wd_hold[8*wbc +: 8] <= rdbyte;
                     if (wbc == 4'd15) begin
@@ -292,12 +292,12 @@ module cmd_engine_v2 #(
                             state <= S_WPREP;
                         end
                     end else if (ctmo[CMD_TIMEOUT_BITS]) begin
-                        // build11: wd FIFO が流れない (容量/停滞) → W チャネル未完了のまま中止。
-                        // FIFO を flush して status=5 (protocol abort) で応答する。
-                        // req_tgl は未トグルなのでブリッジ側は起動していない。
+                        // build11: the wd FIFO is not draining (capacity/stall) -> abort while the W channel
+                        // is still incomplete. Flush the FIFO and answer with status=5 (protocol abort).
+                        // req_tgl has not toggled, so the bridge side never started.
                         r_status  <= 8'd5;
                         r_datalen <= 16'd0;
-                        fcnt      <= 4'd4;         // flush を 5 クロック保持
+                        fcnt      <= 4'd4;         // hold flush for 5 clocks
                         hidx      <= 6'd0;
                         txn       <= 11'd0;
                         state     <= S_FLUSH;
@@ -322,14 +322,14 @@ module cmd_engine_v2 #(
                             state     <= S_TXH;
                         end else begin
                             r_datalen <= 16'd0;
-                            dnbeats   <= 12'd0;     // build11: drain ビート数の上限監視
-                            state     <= S_DRAIN;   // 残りデータを捨ててから応答
+                            dnbeats   <= 12'd0;     // build11: start monitoring the drained-beat cap
+                            state     <= S_DRAIN;   // discard remaining data, then respond
                         end
                     end else if (ctmo[CMD_TIMEOUT_BITS]) begin
-                        // ブリッジがクロックされていない (PCIe リンク未成立など)
+                        // the bridge is not being clocked (PCIe link down, etc.)
                         r_status  <= 8'd2;
                         r_datalen <= 16'd0;
-                        req_tgl   <= ack_s2;      // 未完了要求を取り消す
+                        req_tgl   <= ack_s2;      // cancel the incomplete request
                         fcnt      <= 4'd8;
                         hidx      <= 6'd0;
                         txn       <= 11'd0;
@@ -341,7 +341,7 @@ module cmd_engine_v2 #(
 
                 // ------------------------------------------------
                 S_DRAIN: begin
-                    // build11: アイドル 32 クロックまで次のビートを待ち、総ビートは 2048 で打ち切る
+                    // build11: wait up to 32 idle clocks for the next beat; stop after 2048 beats total
                     if (rd_tvalid) begin
                         ctmo    <= {(CMD_TIMEOUT_BITS+1){1'b0}};
                         dnbeats <= dnbeats + 12'd1;
